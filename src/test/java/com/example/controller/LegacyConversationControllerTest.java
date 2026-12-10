@@ -4,6 +4,7 @@ import com.example.memory.OracleChatMemoryConfiguration;
 import com.example.memory.OracleChatMemoryStore;
 import com.example.model.WishlistItem;
 import com.example.repository.WishlistRepository;
+import com.example.service.WishlistService;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -24,7 +25,7 @@ class LegacyConversationControllerTest {
                 return new ConversationDetail(memoryId, "Legacy trip", List.of());
             }
         };
-        ChatController controller = new ChatController((id, message) -> "unused", memoryStore, null);
+        ChatController controller = new ChatController((id, message) -> "unused", memoryStore, null, null, null);
 
         OracleChatMemoryStore.ConversationDetail conversation = controller.conversation("legacy-demo-session");
 
@@ -42,7 +43,7 @@ class LegacyConversationControllerTest {
                 return List.of();
             }
         };
-        WishlistController controller = new WishlistController(repository);
+        WishlistController controller = new WishlistController(new WishlistService(null, null, null, repository));
 
         controller.getWishlist("legacy-demo-session");
 

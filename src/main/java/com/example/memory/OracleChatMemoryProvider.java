@@ -1,15 +1,12 @@
 package com.example.memory;
 
 import dev.langchain4j.memory.ChatMemory;
-import dev.langchain4j.memory.chat.ChatMemoryProvider;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
-import io.micronaut.context.annotation.Primary;
 import io.micronaut.langchain4j.store.memory.chat.MessageWindowChatMemoryConfiguration;
 import jakarta.inject.Singleton;
 
-@Primary
 @Singleton
-public class OracleChatMemoryProvider implements ChatMemoryProvider {
+public class OracleChatMemoryProvider {
     private final OracleChatMemoryStore store;
     private final MessageWindowChatMemoryConfiguration configuration;
 
@@ -21,7 +18,6 @@ public class OracleChatMemoryProvider implements ChatMemoryProvider {
         this.configuration = configuration;
     }
 
-    @Override
     public ChatMemory get(Object memoryId) {
         return MessageWindowChatMemory.builder()
             .id(memoryId)

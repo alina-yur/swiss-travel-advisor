@@ -17,6 +17,8 @@
     <jdk.version>25</jdk.version>
     <release.version>25</release.version>
     <micronaut.version>5.2.8</micronaut.version>
+    <micronaut.langchain4j.version>2.4.0</micronaut.langchain4j.version>
+    <langchain4j.version>1.22.0</langchain4j.version>
     <micronaut.test.resources.enabled>false</micronaut.test.resources.enabled>
     <micronaut.aot.enabled>false</micronaut.aot.enabled>
     <micronaut.aot.packageName>com.example.aot.generated</micronaut.aot.packageName>
@@ -67,6 +69,31 @@
       <scope>compile</scope>
     </dependency>
     <dependency>
+      <groupId>io.micronaut.jsonschema</groupId>
+      <artifactId>micronaut-json-schema-utils</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.micronaut.langchain4j</groupId>
+      <artifactId>micronaut-langchain4j-micrometer</artifactId>
+      <version>${micronaut.langchain4j.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>io.micronaut.micrometer</groupId>
+      <artifactId>micronaut-micrometer-registry-prometheus</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.micronaut.micrometer</groupId>
+      <artifactId>micronaut-micrometer-observation</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>dev.langchain4j</groupId>
+      <artifactId>langchain4j-observation</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.micronaut</groupId>
+      <artifactId>micronaut-management</artifactId>
+    </dependency>
+    <dependency>
       <groupId>io.micronaut.tracing</groupId>
       <artifactId>micronaut-tracing-opentelemetry</artifactId>
       <scope>compile</scope>
@@ -114,6 +141,12 @@
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter-engine</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.micronaut.langchain4j</groupId>
+      <artifactId>micronaut-langchain4j-test</artifactId>
+      <version>${micronaut.langchain4j.version}</version>
       <scope>test</scope>
     </dependency>
   </dependencies>
@@ -169,6 +202,11 @@
               <groupId>io.micronaut.langchain4j</groupId>
               <artifactId>micronaut-langchain4j-processor</artifactId>
               <version>${micronaut.langchain4j.version}</version>
+            </path>
+            <path>
+              <groupId>io.micronaut.jsonschema</groupId>
+              <artifactId>micronaut-json-schema-processor</artifactId>
+              <version>${micronaut.json.schema.version}</version>
             </path>
             <path>
               <groupId>io.micronaut.data</groupId>

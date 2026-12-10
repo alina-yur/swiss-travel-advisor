@@ -12,6 +12,7 @@ import com.example.repository.DestinationRepository;
 import com.example.repository.HotelRepository;
 import com.example.repository.WishlistRepository;
 import com.example.service.EmbeddingService;
+import com.example.service.WishlistService;
 import io.micronaut.data.model.geo.Point;
 import io.micronaut.data.model.vector.search.Score;
 import io.micronaut.data.model.vector.search.SearchResult;
@@ -95,12 +96,12 @@ class TravelToolsTest {
                 }
                 return defaultValue(method);
             }),
-            new WishlistRepository(null) {
+            new WishlistService(null, null, null, new WishlistRepository(null) {
                 @Override
                 public List<WishlistItem> findAll(String conversationId) {
                     return wishlistItems;
                 }
-            },
+            }),
             observability
         );
     }

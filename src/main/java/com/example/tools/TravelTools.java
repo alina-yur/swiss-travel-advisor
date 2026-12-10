@@ -5,12 +5,14 @@ import com.example.entity.DestinationEntity;
 import com.example.entity.HotelEntity;
 import com.example.model.WishlistItem;
 import com.example.model.DestinationSearchResult;
+import com.example.model.RecommendationCard;
 import com.example.observability.AiObservability;
 import com.example.repository.ActivityRepository;
 import com.example.repository.DestinationRepository;
 import com.example.repository.HotelRepository;
-import com.example.repository.WishlistRepository;
+import com.example.service.ChatTurnContext;
 import com.example.service.EmbeddingService;
+import com.example.service.WishlistService;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolMemoryId;
 import io.micronaut.data.model.geo.Point;
@@ -38,7 +40,7 @@ public class TravelTools {
     private final DestinationRepository destinationRepository;
     private final HotelRepository hotelRepository;
     private final ActivityRepository activityRepository;
-    private final WishlistRepository wishlistRepository;
+    private final WishlistService wishlist;
     private final AiObservability observability;
 
     public TravelTools(
@@ -46,14 +48,14 @@ public class TravelTools {
         DestinationRepository destinationRepository,
         HotelRepository hotelRepository,
         ActivityRepository activityRepository,
-        WishlistRepository wishlistRepository,
+        WishlistService wishlist,
         AiObservability observability
     ) {
         this.embeddingService = embeddingService;
         this.destinationRepository = destinationRepository;
         this.hotelRepository = hotelRepository;
         this.activityRepository = activityRepository;
-        this.wishlistRepository = wishlistRepository;
+        this.wishlist = wishlist;
         this.observability = observability;
     }
 
@@ -75,6 +77,8 @@ public class TravelTools {
         }
         StringBuilder sb = new StringBuilder("Found destinations:\n");
         for (DestinationEntity d : results) {
+            ChatTurnContext.recordSearchResult(new RecommendationCard(
+                "destination", d.id(), d.name(), d.description(), d.region(), null, null));
             sb.append(String.format("- %s (ID:%d, %s): %s\n", d.name(), d.id(), d.region(), d.description()));
         }
         return sb.toString();
@@ -109,6 +113,8 @@ public class TravelTools {
         }
         StringBuilder sb = new StringBuilder("Found nearby destinations:\n");
         for (DestinationSearchResult d : results) {
+            ChatTurnContext.recordSearchResult(new RecommendationCard(
+                "destination", d.id(), d.name(), d.description(), d.region(), null, null));
             sb.append(String.format(Locale.ROOT,
                 "- %s (ID:%d, %s, cosine distance %.3f; lower is closer): %s\n",
                 d.name(), d.id(), d.region(), d.vectorDistance(), d.description()));
@@ -151,6 +157,8 @@ public class TravelTools {
         }
         StringBuilder sb = new StringBuilder("Found hotels:\n");
         for (HotelEntity h : results) {
+            ChatTurnContext.recordSearchResult(new RecommendationCard(
+                "hotel", h.id(), h.name(), h.description(), null, h.pricePerNight(), null));
             sb.append(String.format("- %s (ID:%d, CHF %.0f/night): %s\n", h.name(), h.id(), h.pricePerNight(), h.description()));
         }
         return sb.toString();
@@ -199,10 +207,13 @@ public class TravelTools {
         StringBuilder sb = new StringBuilder("Found nearby hotels:\n");
         for (SearchResult<HotelEntity> result : results) {
             HotelEntity h = result.entity();
+            String destination = destinationName(h.destinationId());
+            ChatTurnContext.recordSearchResult(new RecommendationCard(
+                "hotel", h.id(), h.name(), h.description(), destination, h.pricePerNight(), null));
             sb.append(String.format("- %s (ID:%d, %s, CHF %.0f/night): %s\n",
                 h.name(),
                 h.id(),
-                destinationName(h.destinationId()),
+                destination,
                 h.pricePerNight(),
                 h.description()
             ));
@@ -234,6 +245,8 @@ public class TravelTools {
         }
         StringBuilder sb = new StringBuilder("Found activities:\n");
         for (ActivityEntity a : results) {
+            ChatTurnContext.recordSearchResult(new RecommendationCard(
+                "activity", a.id(), a.name(), a.description(), null, null, a.season()));
             sb.append(String.format("- %s (ID:%d, %s): %s\n", a.name(), a.id(), a.season(), a.description()));
         }
         return sb.toString();
@@ -269,10 +282,13 @@ public class TravelTools {
         StringBuilder sb = new StringBuilder("Found nearby activities:\n");
         for (SearchResult<ActivityEntity> result : results) {
             ActivityEntity a = result.entity();
+            String destination = destinationName(a.destinationId());
+            ChatTurnContext.recordSearchResult(new RecommendationCard(
+                "activity", a.id(), a.name(), a.description(), destination, null, a.season()));
             sb.append(String.format("- %s (ID:%d, %s, %s): %s\n",
                 a.name(),
                 a.id(),
-                destinationName(a.destinationId()),
+                destination,
                 a.season(),
                 a.description()
             ));
@@ -288,26 +304,15 @@ public class TravelTools {
     }
 
     private String doAddToWishlist(String conversationId, String itemType, Long itemId) {
-        String type = itemType.toLowerCase();
-        String name = switch (type) {
-            case "destination" -> {
-                Optional<DestinationEntity> d = destinationRepository.findById(itemId);
-                yield d.map(DestinationEntity::name).orElse(null);
-            }
-            case "hotel" -> {
-                Optional<HotelEntity> h = hotelRepository.findById(itemId);
-                yield h.map(HotelEntity::name).orElse(null);
-            }
-            case "activity" -> {
-                Optional<ActivityEntity> a = activityRepository.findById(itemId);
-                yield a.map(ActivityEntity::name).orElse(null);
-            }
-            default -> null;
-        };
-        if (name == null) {
+        if (!ChatTurnContext.maySaveToWishlist()) {
+            return "Wishlist unchanged. Ask the user to explicitly request a save for the specific item.";
+        }
+        Optional<WishlistItem> item = wishlist.findCatalogItem(itemType, itemId);
+        if (item.isEmpty()) {
             return "Error: " + itemType + " with ID " + itemId + " not found.";
         }
-        if (!wishlistRepository.save(conversationId, new WishlistItem(type, itemId))) {
+        String name = item.get().name();
+        if (!wishlist.save(conversationId, item.get())) {
             return "Error: could not save " + name + " to the wishlist.";
         }
         return "Wishlist confirmed: " + name
@@ -321,7 +326,7 @@ public class TravelTools {
     }
 
     private String doGetWishlist(String conversationId) {
-        List<WishlistItem> items = wishlistRepository.findAll(conversationId);
+        List<WishlistItem> items = wishlist.findAll(conversationId);
         if (items.isEmpty()) {
             return "Your wishlist is empty.";
         }

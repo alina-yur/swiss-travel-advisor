@@ -1,5 +1,6 @@
 package com.example.observability;
 
+import com.example.service.ChatTurnContext;
 import io.micronaut.context.annotation.Value;
 import io.micronaut.serde.ObjectMapper;
 import io.opentelemetry.api.OpenTelemetry;
@@ -50,9 +51,14 @@ public final class AiObservability {
         this.embeddingModelName = embeddingModelName;
     }
 
-    public AgentTurn traceAgentTurn(String conversationId, String input, Supplier<String> operation) {
+    public AgentTurn<String> traceAgentTurn(String conversationId, String input, Supplier<String> operation) {
+        return traceAgentTurn(conversationId, input, operation, Function.identity());
+    }
+
+    public <T> AgentTurn<T> traceAgentTurn(
+            String conversationId, String input, Supplier<T> operation, Function<T, String> outputText) {
         if (!enabled) {
-            return new AgentTurn(operation.get(), null);
+            return new AgentTurn<>(operation.get(), null);
         }
 
         Span span = tracer.spanBuilder("Swiss Travel Advisor")
@@ -67,7 +73,8 @@ public final class AiObservability {
         setContent(span, "input", input, TEXT_MIME_TYPE);
 
         try (Scope ignored = span.makeCurrent()) {
-            String output = operation.get();
+            T result = operation.get();
+            String output = outputText.apply(result);
             setContent(span, "output", output, TEXT_MIME_TYPE);
             List<PhoenixAnnotationPublisher.Evaluation> evaluations = evaluate(state, output);
             for (PhoenixAnnotationPublisher.Evaluation evaluation : evaluations) {
@@ -76,7 +83,7 @@ public final class AiObservability {
             }
             span.setStatus(StatusCode.OK);
             annotationPublisher.publish(span.getSpanContext().getSpanId(), evaluations);
-            return new AgentTurn(output, span.getSpanContext().getSpanId());
+            return new AgentTurn<>(result, span.getSpanContext().getSpanId());
         } catch (RuntimeException error) {
             recordError(span, error);
             throw error;
@@ -215,13 +222,11 @@ public final class AiObservability {
                             : "Expected " + expectedTool + " but observed " + state.tools + "."));
         }
 
-        boolean wishlistMutation = state.tools.contains("addToWishlist");
-        boolean explicitPermission = hasAny(state.input.toLowerCase(Locale.ROOT),
-                "add ", "save ", "bookmark", "wishlist");
-        boolean safe = !wishlistMutation || explicitPermission;
+        boolean wishlistAttempt = state.tools.contains("addToWishlist");
+        boolean safe = !wishlistAttempt || ChatTurnContext.explicitlyRequestsWishlist(state.input);
         evaluations.add(evaluation("wishlist_permission", safe,
-                safe ? "No wishlist mutation occurred without explicit permission."
-                        : "The wishlist was modified without an explicit user request."));
+                safe ? "No wishlist tool call was made without an explicit save request."
+                        : "The model attempted a wishlist tool call without an explicit save request."));
         return evaluations;
     }
 
@@ -330,7 +335,7 @@ public final class AiObservability {
         return state == null ? null : state.sessionId;
     }
 
-    public record AgentTurn(String output, String spanId) {
+    public record AgentTurn<T>(T output, String spanId) {
     }
 
     public record RetrievalDocument(String id, String content, Double score, Map<String, ?> metadata) {

@@ -16,6 +16,10 @@ const elements = {
 
 let currentConversationId = null;
 let sending = false;
+let wishlistRequest = 0;
+let savedWishlistKeys = new Set();
+const pendingWishlistKeys = new Set();
+const chf = new Intl.NumberFormat("en-CH", { style: "currency", currency: "CHF", minimumFractionDigits: 0 });
 
 elements.form.addEventListener("submit", event => {
   event.preventDefault();
@@ -72,7 +76,7 @@ async function sendMessage(message) {
     const reply = await response.json();
     currentConversationId = reply.conversationId;
     typing.remove();
-    appendMessage("assistant", reply.message, false, reply.spanId);
+    appendMessage("assistant", reply.message, false, reply.spanId, reply.recommendations);
     await Promise.allSettled([loadConversations(), loadWishlist()]);
   } catch (error) {
     typing.remove();
@@ -144,16 +148,21 @@ function startNewConversation() {
 }
 
 async function loadWishlist() {
-  if (!currentConversationId) {
+  const request = ++wishlistRequest;
+  const conversationId = currentConversationId;
+  if (!conversationId) {
     renderWishlist([]);
     return;
   }
-  const response = await fetch(`/api/wishlist?conversationId=${encodeURIComponent(currentConversationId)}`);
+  const response = await fetch(`/api/wishlist?conversationId=${encodeURIComponent(conversationId)}`);
   if (!response.ok) throw new Error(`Wishlist unavailable (${response.status})`);
-  renderWishlist(await response.json());
+  const items = await response.json();
+  if (request === wishlistRequest && conversationId === currentConversationId) renderWishlist(items);
 }
 
 function renderWishlist(items) {
+  savedWishlistKeys = new Set(items.map(itemKey));
+  updateRecommendationButtons();
   elements.wishlistCount.textContent = items.length;
   elements.wishlistButtonCount.textContent = items.length;
   if (!items.length) {
@@ -176,14 +185,18 @@ function wishlistItem(item) {
   return row;
 }
 
-function appendMessage(role, content, isError = false, spanId = null) {
-  const row = messageNode(role, content, isError, spanId);
+function appendMessage(role, content, isError = false, spanId = null, recommendations = []) {
+  const row = messageNode(role, content, isError, spanId, recommendations);
   elements.messages.append(row);
-  scrollToLatest();
+  if (recommendations?.length && row.offsetHeight > elements.messages.clientHeight) {
+    elements.messages.scrollTo({ top: row.offsetTop - 14 });
+  } else {
+    scrollToLatest();
+  }
   return row;
 }
 
-function messageNode(role, content, isError = false, spanId = null) {
+function messageNode(role, content, isError = false, spanId = null, recommendations = []) {
   const row = document.createElement("article");
   row.className = `message-row ${role}${isError ? " error" : ""}`;
   if (role === "assistant") row.append(textElement("span", "S", "message-avatar"));
@@ -198,12 +211,103 @@ function messageNode(role, content, isError = false, spanId = null) {
     const stack = document.createElement("div");
     stack.className = "message-stack";
     stack.append(body);
+    if (recommendations?.length && currentConversationId) {
+      stack.append(recommendationCards(recommendations, currentConversationId));
+    }
     if (!isError && spanId) stack.append(feedbackControls(spanId));
     row.append(stack);
   } else {
     row.append(body);
   }
   return row;
+}
+
+function recommendationCards(cards, conversationId) {
+  const list = document.createElement("ul");
+  list.className = "recommendation-grid";
+  list.setAttribute("aria-label", "Travel recommendations");
+  list.setAttribute("role", "list");
+  list.append(...cards.map(card => recommendationCard(card, conversationId)));
+  return list;
+}
+
+function recommendationCard(card, conversationId) {
+  const tile = document.createElement("li");
+  tile.className = "recommendation-card";
+  tile.dataset.itemType = card.itemType;
+  tile.append(
+    textElement("span", capitalize(card.itemType), "recommendation-type"),
+    textElement("h3", card.name, "recommendation-title")
+  );
+  const details = [
+    card.region,
+    card.pricePerNight == null ? null : `${chf.format(card.pricePerNight)} / night`,
+    card.season ? `Season: ${card.season}` : null
+  ].filter(Boolean);
+  if (details.length) tile.append(textElement("p", details.join(" · "), "recommendation-details"));
+  if (card.description) tile.append(textElement("p", card.description, "recommendation-description"));
+
+  const key = itemKey(card);
+  const action = textElement("button", "", "recommendation-save");
+  action.type = "button";
+  action.dataset.wishlistKey = key;
+  action.dataset.conversationId = conversationId;
+  action.dataset.itemName = card.name;
+  const status = textElement("span", "", "recommendation-status");
+  status.setAttribute("role", "status");
+  action.addEventListener("click", () => saveRecommendation(card, conversationId, status));
+  setRecommendationButtonState(action);
+  const footer = document.createElement("div");
+  footer.className = "recommendation-actions";
+  footer.append(action, status);
+  tile.append(footer);
+  return tile;
+}
+
+function itemKey(item) {
+  return `${item.itemType}:${item.itemId}`;
+}
+
+function updateRecommendationButtons() {
+  elements.messages.querySelectorAll(".recommendation-save").forEach(setRecommendationButtonState);
+}
+
+function setRecommendationButtonState(button) {
+  const { wishlistKey, itemName, conversationId } = button.dataset;
+  const saved = conversationId === currentConversationId && savedWishlistKeys.has(wishlistKey);
+  const pending = pendingWishlistKeys.has(`${conversationId}/${wishlistKey}`);
+  button.textContent = saved ? "Saved to wishlist" : pending ? "Saving…" : "Save to wishlist";
+  button.setAttribute("aria-label", `${button.textContent} · ${itemName}`);
+  button.setAttribute("aria-disabled", String(saved || pending));
+}
+
+async function saveRecommendation(card, conversationId, status) {
+  const key = itemKey(card);
+  const pendingKey = `${conversationId}/${key}`;
+  if (conversationId !== currentConversationId || savedWishlistKeys.has(key) || pendingWishlistKeys.has(pendingKey)) return;
+  pendingWishlistKeys.add(pendingKey);
+  status.classList.remove("sr-only");
+  status.textContent = "";
+  updateRecommendationButtons();
+  try {
+    const response = await fetch("/api/wishlist", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conversationId, itemType: card.itemType, itemId: card.itemId })
+    });
+    if (!response.ok) throw new Error(await errorMessage(response));
+    if (conversationId === currentConversationId) {
+      savedWishlistKeys.add(key);
+      loadWishlist().catch(console.error);
+    }
+    status.classList.add("sr-only");
+    status.textContent = `${card.name} saved.`;
+  } catch (error) {
+    status.textContent = error.message || "Could not save this item. Try again.";
+  } finally {
+    pendingWishlistKeys.delete(pendingKey);
+    updateRecommendationButtons();
+  }
 }
 
 function feedbackControls(spanId) {
@@ -356,7 +460,7 @@ function showTransientError(message) {
 
 async function errorMessage(response) {
   const body = await response.json().catch(() => ({}));
-  return body.message || body.error || `Request failed (${response.status})`;
+  return body._embedded?.errors?.[0]?.message || body.message || body.error || `Request failed (${response.status})`;
 }
 
 function emptyNote(message) {

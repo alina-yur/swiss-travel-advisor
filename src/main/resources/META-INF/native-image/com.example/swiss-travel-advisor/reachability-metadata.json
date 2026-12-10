@@ -6,25 +6,6 @@
   ],
   "reflection": [
     {
-      "type": {
-        "proxy": [
-          "com.example.service.SwissTravelAssistant"
-        ]
-      }
-    },
-    {
-      "type": "com.example.tools.TravelTools",
-      "allDeclaredConstructors": true,
-      "allDeclaredMethods": true,
-      "allDeclaredFields": true
-    },
-    {
-      "type": { "pattern": "com.example.model.*" },
-      "allDeclaredConstructors": true,
-      "allDeclaredMethods": true,
-      "allDeclaredFields": true
-    },
-    {
       "type": "org.flywaydb.core.internal.logging.slf4j.Slf4jLogCreator",
       "allDeclaredConstructors": true
     },
@@ -115,6 +96,12 @@
       "allDeclaredFields": true
     },
     {
+      "type": "dev.langchain4j.data.message.SystemMessage$Builder",
+      "allDeclaredConstructors": true,
+      "allDeclaredMethods": true,
+      "allDeclaredFields": true
+    },
+    {
       "type": "dev.langchain4j.data.message.UserMessage$Builder",
       "allDeclaredConstructors": true,
       "allDeclaredMethods": true,
@@ -151,6 +138,10 @@
     {
       "type": "dev.langchain4j.data.message.JacksonChatMessageJsonCodec$ChatMessageMixin",
       "allDeclaredConstructors": true,
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "dev.langchain4j.data.message.JacksonChatMessageJsonCodec$ChatMessageBuilderMixin",
       "allDeclaredMethods": true
     },
     {

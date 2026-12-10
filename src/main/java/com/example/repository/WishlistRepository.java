@@ -3,6 +3,7 @@ package com.example.repository;
 import com.example.entity.WishlistItemEntity;
 import com.example.model.WishlistItem;
 import io.micronaut.data.connection.annotation.Connectable;
+import io.micronaut.data.exceptions.EntityExistsException;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import org.slf4j.Logger;
@@ -53,6 +54,10 @@ public class WishlistRepository {
                 conversationId, item.itemType(), item.itemId()));
             return true;
         } catch (RuntimeException e) {
+            if (e instanceof EntityExistsException && findAll(conversationId).stream().anyMatch(saved ->
+                item.itemType().equals(saved.itemType()) && item.itemId().equals(saved.itemId()))) {
+                return true;
+            }
             LOG.error("Error saving wishlist item", e);
             return false;
         }

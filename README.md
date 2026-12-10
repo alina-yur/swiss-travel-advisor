@@ -5,8 +5,8 @@ activities. Ask questions in plain language—"recommend a cozy ski town" or
 "add Zermatt to my wishlist"—and the assistant understands your intent, not
 just your keywords.
 
-Built with Micronaut 5, LangChain4j, Oracle AI Database, and GraalVM Native
-Image.
+Built with Micronaut 5, Micronaut LangChain4j 2.4.0, Oracle AI Database, and
+GraalVM Native Image.
 
 ![Micronaut Langchain4j Architecture](assets/micronaut-langchain4j-architecture.png)
 
@@ -20,6 +20,12 @@ coordinates. The LLM decides which tools to call (search, nearby search,
 wishlist, etc.), and LangChain4j handles execution and message routing. A
 bounded chat history is stored in Oracle by conversation ID so follow-up
 requests retain their context across application restarts.
+
+After a search, a separate AI service uses a generated JSON schema to select
+and order up to five recommendations. The server matches every type and ID
+against the Oracle rows returned in that turn and renders those rows as cards.
+Card actions save directly to the conversation's Oracle wishlist. Timetable
+questions use the [Swiss public transport API](https://transport.opendata.ch/docs.html).
 
 Nearby search resolves location names from the seeded destination catalog, not
 an external geocoder. The current anchors are Zermatt, Interlaken, Lucerne,
@@ -124,6 +130,10 @@ connection, or `DB_SCHEMA` to browse another schema.
 
 ### 3. Try the demo
 
+Open the chat UI and run the [showcase](demo.md#showcase) to try cards,
+wishlist saves, Swiss public transport, Phoenix traces, and model metrics.
+The [2.4.0 follow-up post](BLOG-MICRONAUT-LANGCHAIN4J-2.4.md) walks through the implementation.
+
 With HTTPie:
 
 ```bash
@@ -141,8 +151,9 @@ curl -X POST http://localhost:8080/api/chat \
   -d '{"message": "I want to visit a peaceful mountain resort"}'
 ```
 
-The JSON response contains both `conversationId` and `message`. Pass the same ID
-on a follow-up request:
+GET and POST `/api/chat` still return `conversationId`, `message`, and the trace
+`spanId` when available. The optional `recommendations` array contains verified
+cards. Pass the same ID on a follow-up request.
 
 ```bash
 curl -X POST http://localhost:8080/api/chat \
@@ -157,6 +168,11 @@ Omit `conversationId` to start a new conversation. Conversation IDs are UUIDs,
 and the most recent 20 messages in each conversation are retained. Use the same
 conversation ID when adding or retrieving items from that conversation's
 wishlist.
+
+The UI saves a card with `POST /api/wishlist`, passing `conversationId`,
+`itemType`, and `itemId` as JSON. Repeat saves of the same item are idempotent.
+`GET /api/wishlist?conversationId=<id>` reads the saved items. Reopened
+conversations show the stored prose, and saved items remain in the wishlist.
 
 ### 4. Showcase hybrid ranking and its score
 
@@ -180,36 +196,32 @@ chooses not to repeat the numeric value in its prose.
 
 ### 5. Verify the build and real Oracle query
 
-Run the fast unit tests first; these do not require Oracle or an OpenAI key:
+The scripted tests exercise the AI services, tool calls, shortlist validation,
+and wishlist intent without Oracle or an OpenAI key.
 
 ```bash
+./mvnw -Dtest=ScriptedTravelChatTest test
 ./mvnw test
 ```
 
-The hybrid query has a separate opt-in integration test because an in-memory
-database cannot verify Oracle's vector and spatial functions. To run it against
-local Oracle Database Free:
+Verify Oracle's vector and spatial path on a running instance after embedding
+backfill completes. The request below returns a shortlist from a price-bounded
+nearby hotel search. The corresponding Phoenix retriever span shows the
+Oracle results used to validate the cards.
 
 ```bash
-podman machine start
-podman-compose up -d oracle
-
-# Wait until this prints "healthy".
-podman inspect --format '{{.State.Health.Status}}' swiss-travel-oracle
-
-export ORACLE_INTEGRATION_TEST=true
-export ORACLE_JDBC_URL='jdbc:oracle:thin:@//localhost:1521/FREEPDB1'
-export DB_USERNAME='TRAVEL'
-export DB_PASSWORD="${LOCAL_ORACLE_PASSWORD:-LocalDemoPassword1}"
-
-./mvnw clean test -Dtest=OracleHybridSearchIT
+curl -fsS http://localhost:8080/api/chat \
+  -H 'Content-Type: application/json' \
+  -d '{"message":"Find quiet lakeside hotels within 15 km of Lucerne under CHF 250."}' |
+  jq '{message, recommendations, spanId}'
 ```
 
-The test inserts two temporary 1,536-dimensional vectors, proves that the
-spatial predicate includes them, verifies that cosine distance orders the exact
-match first, checks projection mapping, and removes the temporary rows. To run
-against ADB instead, keep the same test command and supply the ADB JDBC URL and
-credentials already used by the application.
+For a native smoke test, build and launch the executable as shown above, then
+run the same flow against that process. The 2.4.0 processor emits metadata under
+`target/classes/META-INF/native-image/io.micronaut.langchain4j/` for the AI
+service proxies and structured output records. The remaining application
+metadata covers runtime dependencies, including the Oracle conversation
+message codec and Flyway.
 
 ### 6. Use local Oracle if ADB is unavailable
 
@@ -239,7 +251,7 @@ Stop the application with `Ctrl-C`, then stop the remaining demo containers:
 The script preserves the containers, downloaded images, Phoenix traces, and
 local database data for the next run.
 
-## Observability with Phoenix
+## Phoenix traces and Micrometer metrics
 
 Tracing is enabled by default for the demo. Open
 [http://localhost:6006](http://localhost:6006) and select the
@@ -250,6 +262,8 @@ and `RETRIEVER` spans. This makes it possible to inspect model latency, tool
 selection, vector and spatial retrieval, prompts, responses, token usage, and
 errors in one trace. Conversation IDs are propagated as `session.id`, so
 multi-turn conversations also appear in the Sessions tab.
+Recommendation turns include a second `LLM` span for the shortlist selection.
+Timetable turns include a `findTransportConnections` tool span.
 
 Retriever spans include the ranked Oracle results using OpenInference
 `retrieval.documents` attributes. Each document carries its catalog ID,
@@ -263,8 +277,22 @@ Generate a curated set of traces with:
 ./scripts/generate-demo-traces.sh
 ```
 
-Use `DEMO_ROUNDS=3` for a denser metrics dashboard. The script requires `curl`
-and `jq`.
+Use `DEMO_ROUNDS=3` to generate more samples. The script requires `curl` and
+`jq`.
+
+Scrape the application's Micrometer metrics after a chat request.
+
+```bash
+curl -fsS http://localhost:8080/prometheus |
+  grep -E '^gen_ai_client_(operation_duration_seconds|token_usage)'
+```
+
+`gen_ai_client_operation_duration_seconds_count` counts completed model
+requests. The matching `_sum` series reports total duration in seconds.
+Filter by `outcome="ERROR"` for failures. Token usage reports input and output
+separately when the chat provider supplies counts. Tool round trips and the
+shortlist step each make model requests, so one chat turn can add several
+samples. Keep the demo metrics endpoint on a local or protected network.
 
 Prompt and response content is captured by default to make the demo useful for
 debugging. Disable content capture while retaining operational telemetry with:
@@ -277,7 +305,10 @@ AI_TRACING_INCLUDE_CONTENT=false ./target/swiss-travel-advisor
 
 - `SwissTravelAssistant` — LangChain4j `@AiService` for conversation and tool
   orchestration
+- `RecommendationSelector` and `ChatTurnContext` — structured shortlist and
+  verification against search rows
 - `TravelTools` — semantic search, nearby search, and wishlist `@Tool` methods
+- `TransportTools` — Swiss timetable lookup
 - Micronaut Data repositories — Oracle vector `Near` queries and Oracle Spatial
   radius queries
 - `EmbeddingService` and `DataInitializer` — embedding generation and backfill
